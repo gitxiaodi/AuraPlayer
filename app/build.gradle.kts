@@ -94,6 +94,10 @@ android {
         }
     }
 }
+configurations.matching { it.name.startsWith("test") && it.name.endsWith("Classpath") }.configureEach {
+    exclude(group = "io.github.dokar3", module = "quickjs-kt-android")
+}
+
 dependencies {
     implementation("io.github.proify.lyricon:provider:0.1.85")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
@@ -138,6 +142,7 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("io.github.dokar3:quickjs-kt-jvm:1.1.5")
     testImplementation("org.json:json:20250517")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
