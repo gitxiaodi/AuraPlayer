@@ -118,48 +118,155 @@ class PlaybackService : MediaSessionService() {
             if (spec.uri.scheme == "aura" && spec.uri.host == "netease") {
                 val id = spec.uri.lastPathSegment?.toLongOrNull() ?: throw java.io.IOException("INVALID_SONG")
                 val level = spec.uri.getQueryParameter("quality") ?: PlaybackPreferences(this).defaultQualityFor(isQq = false).level
-                val resolvedUrl = app.api.resolveBlocking(id, level)
                 val cacheKey = playbackAudioCacheKey("netease", "$id", level, app.neteaseAudioCacheScope())
-                val resolvedInfo = PlaybackStreams.records[id]
-                if (cacheKey != null) {
-                    if (resolvedInfo?.isTrial == true) {
-                        PlaybackAudioCache.markTrialKey(cacheKey)
-                        PlaybackAudioCache.removeStreamInfo(this, cacheKey)
-                    } else {
+                val lxActive = app.lxScript.isActiveFor("wy")
+                val lxPrefer = app.lxScript.current.mode == btm.m.auraplayer.lx.LxResolveMode.PREFER_LX
+                val lxPrimary = if (lxActive && lxPrefer) {
+                    app.lxScript.resolveForPlaybackBlocking(source = "wy", songId = id, songmid = "$id", auraQualityLevel = level)
+                } else null
+                if (lxPrimary != null) {
+                    PlaybackStreams.records[id] = lxPrimary.streamInfo
+                    if (cacheKey != null) {
                         PlaybackAudioCache.clearTrialKey(cacheKey)
-                        if (resolvedInfo != null) {
-                            PlaybackAudioCache.saveStreamInfo(this, cacheKey, resolvedInfo)
+                        PlaybackAudioCache.saveStreamInfo(this, cacheKey, lxPrimary.streamInfo)
+                    }
+                    val builder = spec.buildUpon().setUri(Uri.parse(lxPrimary.url))
+                    if (lxPrimary.headers.isNotEmpty()) builder.setHttpRequestHeaders(lxPrimary.headers)
+                    builder.build()
+                } else {
+                    val officialResult = runCatching { app.api.resolveBlocking(id, level) }
+                    val officialInfo = PlaybackStreams.records[id]
+                    val shouldFallbackLx = lxActive && !lxPrefer && (officialResult.isFailure || officialInfo?.isTrial == true)
+                    val lxFallback = if (shouldFallbackLx) {
+                        app.lxScript.resolveForPlaybackBlocking(source = "wy", songId = id, songmid = "$id", auraQualityLevel = level)
+                    } else null
+                    if (lxFallback != null) {
+                        PlaybackStreams.records[id] = lxFallback.streamInfo
+                        if (cacheKey != null) {
+                            PlaybackAudioCache.clearTrialKey(cacheKey)
+                            PlaybackAudioCache.saveStreamInfo(this, cacheKey, lxFallback.streamInfo)
                         }
+                        val builder = spec.buildUpon().setUri(Uri.parse(lxFallback.url))
+                        if (lxFallback.headers.isNotEmpty()) builder.setHttpRequestHeaders(lxFallback.headers)
+                        builder.build()
+                    } else {
+                        val resolvedUrl = officialResult.getOrThrow()
+                        val resolvedInfo = PlaybackStreams.records[id]
+                        if (cacheKey != null) {
+                            if (resolvedInfo?.isTrial == true) {
+                                PlaybackAudioCache.markTrialKey(cacheKey)
+                                PlaybackAudioCache.removeStreamInfo(this, cacheKey)
+                            } else {
+                                PlaybackAudioCache.clearTrialKey(cacheKey)
+                                if (resolvedInfo != null) {
+                                    PlaybackAudioCache.saveStreamInfo(this, cacheKey, resolvedInfo)
+                                }
+                            }
+                        }
+                        spec.withUri(Uri.parse(resolvedUrl))
                     }
                 }
-                spec.withUri(Uri.parse(resolvedUrl))
             } else if (spec.uri.scheme == "aura" && spec.uri.host == "qqmusic") {
                 val mid = spec.uri.lastPathSegment ?: throw java.io.IOException("INVALID_SONG")
                 val level = spec.uri.getQueryParameter("quality") ?: PlaybackPreferences(this).defaultQualityFor(isQq = true).level
-                val resolvedUrl = app.qq.resolveBlocking(mid, level)
                 val cacheKey = playbackAudioCacheKey("qqmusic", mid, level, app.qqAudioCacheScope())
-                val resolvedInfo = PlaybackStreams.qqRecords[mid]
-                if (cacheKey != null && resolvedInfo != null) {
-                    PlaybackAudioCache.saveStreamInfo(this, cacheKey, resolvedInfo)
+                val lxActive = app.lxScript.isActiveFor("tx")
+                val lxPrefer = app.lxScript.current.mode == btm.m.auraplayer.lx.LxResolveMode.PREFER_LX
+                val lxPrimary = if (lxActive && lxPrefer) {
+                    app.lxScript.resolveForPlaybackBlocking(source = "tx", songmid = mid, auraQualityLevel = level)
+                } else null
+                if (lxPrimary != null) {
+                    PlaybackStreams.qqRecords[mid] = lxPrimary.streamInfo
+                    if (cacheKey != null) {
+                        PlaybackAudioCache.clearTrialKey(cacheKey)
+                        PlaybackAudioCache.saveStreamInfo(this, cacheKey, lxPrimary.streamInfo)
+                    }
+                    val builder = spec.buildUpon().setUri(Uri.parse(lxPrimary.url))
+                    if (lxPrimary.headers.isNotEmpty()) builder.setHttpRequestHeaders(lxPrimary.headers)
+                    builder.build()
+                } else {
+                    val officialResult = runCatching { app.qq.resolveBlocking(mid, level) }
+                    val officialInfo = PlaybackStreams.qqRecords[mid]
+                    val shouldFallbackLx = lxActive && !lxPrefer && (officialResult.isFailure || officialInfo?.isTrial == true)
+                    val lxFallback = if (shouldFallbackLx) {
+                        app.lxScript.resolveForPlaybackBlocking(source = "tx", songmid = mid, auraQualityLevel = level)
+                    } else null
+                    if (lxFallback != null) {
+                        PlaybackStreams.qqRecords[mid] = lxFallback.streamInfo
+                        if (cacheKey != null) {
+                            PlaybackAudioCache.clearTrialKey(cacheKey)
+                            PlaybackAudioCache.saveStreamInfo(this, cacheKey, lxFallback.streamInfo)
+                        }
+                        val builder = spec.buildUpon().setUri(Uri.parse(lxFallback.url))
+                        if (lxFallback.headers.isNotEmpty()) builder.setHttpRequestHeaders(lxFallback.headers)
+                        builder.build()
+                    } else {
+                        val resolvedUrl = officialResult.getOrThrow()
+                        val resolvedInfo = PlaybackStreams.qqRecords[mid]
+                        if (cacheKey != null && resolvedInfo != null) {
+                            PlaybackAudioCache.saveStreamInfo(this, cacheKey, resolvedInfo)
+                        }
+                        spec.withUri(Uri.parse(resolvedUrl))
+                    }
                 }
-                spec.withUri(Uri.parse(resolvedUrl))
             } else if (spec.uri.scheme == "aura" && spec.uri.host == "workshop") {
                 val pluginId = spec.uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() }
                     ?: throw java.io.IOException("INVALID_WORKSHOP_STREAM")
-                val creds = app.workshop.getSourceCredentials(pluginId)
-                val kugouSession = app.workshop.getKugouSession(pluginId, creds.baseUrl)
-                val (resolvedUrl, headers) = btm.m.auraplayer.data.WorkshopClient.resolveWorkshopStreamBlocking(
-                    pluginId = pluginId,
-                    uri = spec.uri,
-                    source = app.workshop.getSourcePayload(pluginId),
-                    creds = creds,
-                    kugouSession = kugouSession,
-                    kugouApi = kugouSession?.let { app.workshop.kugouAccountApi(creds) },
-                )
-                spec.buildUpon()
-                    .setUri(Uri.parse(resolvedUrl))
-                    .setHttpRequestHeaders(headers)
-                    .build()
+                val kugouHash = if (spec.uri.getQueryParameter("mode") == "kugou") {
+                    spec.uri.getQueryParameter("hash")?.trim().orEmpty()
+                } else ""
+                val kugouQualityLevel = when (spec.uri.getQueryParameter("quality")) {
+                    "flac" -> StreamQuality.LOSSLESS.level
+                    "320" -> StreamQuality.HIGH.level
+                    else -> PlaybackPreferences(this).defaultQualityFor(isQq = false).level
+                }
+                val lxActive = kugouHash.isNotBlank() && app.lxScript.isActiveFor("kg")
+                val lxPrefer = app.lxScript.current.mode == btm.m.auraplayer.lx.LxResolveMode.PREFER_LX
+                val lxPrimary = if (lxActive && lxPrefer) {
+                    app.lxScript.resolveForPlaybackBlocking(
+                        source = "kg",
+                        hash = kugouHash,
+                        songmid = kugouHash,
+                        auraQualityLevel = kugouQualityLevel,
+                    )
+                } else null
+                if (lxPrimary != null) {
+                    val builder = spec.buildUpon().setUri(Uri.parse(lxPrimary.url))
+                    if (lxPrimary.headers.isNotEmpty()) builder.setHttpRequestHeaders(lxPrimary.headers)
+                    builder.build()
+                } else {
+                    val creds = app.workshop.getSourceCredentials(pluginId)
+                    val kugouSession = app.workshop.getKugouSession(pluginId, creds.baseUrl)
+                    val officialResult = runCatching {
+                        btm.m.auraplayer.data.WorkshopClient.resolveWorkshopStreamBlocking(
+                            pluginId = pluginId,
+                            uri = spec.uri,
+                            source = app.workshop.getSourcePayload(pluginId),
+                            creds = creds,
+                            kugouSession = kugouSession,
+                            kugouApi = kugouSession?.let { app.workshop.kugouAccountApi(creds) },
+                        )
+                    }
+                    val lxFallback = if (lxActive && !lxPrefer && officialResult.isFailure) {
+                        app.lxScript.resolveForPlaybackBlocking(
+                            source = "kg",
+                            hash = kugouHash,
+                            songmid = kugouHash,
+                            auraQualityLevel = kugouQualityLevel,
+                        )
+                    } else null
+                    if (lxFallback != null) {
+                        val builder = spec.buildUpon().setUri(Uri.parse(lxFallback.url))
+                        if (lxFallback.headers.isNotEmpty()) builder.setHttpRequestHeaders(lxFallback.headers)
+                        builder.build()
+                    } else {
+                        val (resolvedUrl, headers) = officialResult.getOrThrow()
+                        spec.buildUpon()
+                            .setUri(Uri.parse(resolvedUrl))
+                            .setHttpRequestHeaders(headers)
+                            .build()
+                    }
+                }
             } else spec
         }
         val cacheSource = androidx.media3.datasource.cache.CacheDataSource.Factory()
@@ -236,7 +343,9 @@ class PlaybackService : MediaSessionService() {
                         }
                     } else uri
                     val mediaKey = btm.m.auraplayer.data.CloudMetadataCache.digest(effectiveUri.toString())
-                    spec.buildUpon().setUri(effectiveUri).setKey("workshop:$trackId:$scope:$mediaKey")
+                    val lxKugouSuffix = if (uri.getQueryParameter("mode") == "kugou") app.lxScript.cacheScopeSuffix("kg") else ""
+                    val fullScope = if (lxKugouSuffix.isNotEmpty()) "$scope:$lxKugouSuffix" else scope
+                    spec.buildUpon().setUri(effectiveUri).setKey("workshop:$trackId:$fullScope:$mediaKey")
                         .setFlags(playbackAudioCacheFlags(spec.flags)).build()
                 } else {
                     spec
@@ -1183,6 +1292,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         if (items.isEmpty()) return
+        items.forEach { btm.m.auraplayer.lx.LxTrackMetaCache.putSong(mediaItemToSong(it)) }
         val index = state.getInt("index", 0).coerceIn(items.indices)
         val position = state.getLong("position", 0L).coerceAtLeast(0L)
         player.setMediaItems(items, index, position)

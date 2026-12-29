@@ -3,6 +3,7 @@
 -keep class ai.onnxruntime.** { *; }
 -keep class btm.m.auraplayer.rear.RearScreenShellService { *; }
 -keep class btm.m.auraplayer.audio.usb.UsbAudioStream { *; }
+-keep class com.dokar.quickjs.** { *; }
 
 # Mochi Compose 0.3.0 was compiled against MaterialKolor 4.x/5.x, where
 # DynamicScheme lived in com.materialkolor.scheme. MaterialKolor 6.x moved

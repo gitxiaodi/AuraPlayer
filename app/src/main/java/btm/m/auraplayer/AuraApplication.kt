@@ -37,6 +37,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var cutoutRing: CutoutRingSettings; private set
     lateinit var desktopWidget: DesktopWidgetSettings; private set
     lateinit var workshop: WorkshopStore; private set
+    lateinit var lxScript: btm.m.auraplayer.lx.LxScriptStore; private set
     lateinit var cutoutRingController: btm.m.auraplayer.ui.CutoutRingOverlayController; private set
     lateinit var lyricLibrary: btm.m.auraplayer.lyrics.LyricLibraryStore; private set
     lateinit var lyricFonts: btm.m.auraplayer.lyrics.LyricFontStore; private set
@@ -116,6 +117,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         desktopWidget = DesktopWidgetSettings(this)
         workshop = WorkshopStore(this)
         workshop.reapplyRuntimeOverlays()
+        lxScript = btm.m.auraplayer.lx.LxScriptStore(this)
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         lyricLibrary = btm.m.auraplayer.lyrics.LyricLibraryStore(this)
         lyricFonts = btm.m.auraplayer.lyrics.LyricFontStore(this)
@@ -187,16 +189,23 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     fun savedAccounts(): List<StoredCloudAccount> = accountsState.accounts
     fun activeStoredAccount(): StoredCloudAccount? = accountsState.activeAccount
     fun neteaseAudioCacheScope(): String {
-        activeStoredAccount()?.userId?.takeIf { it > 0L }?.let { return "u$it" }
-        val activeCookie = cookie.trim()
-        return if (activeCookie.isNotEmpty()) "c${CloudMetadataCache.digest(activeCookie).take(12)}" else "guest"
+        val base = activeStoredAccount()?.userId?.takeIf { it > 0L }?.let { "u$it" } ?: run {
+            val activeCookie = cookie.trim()
+            if (activeCookie.isNotEmpty()) "c${CloudMetadataCache.digest(activeCookie).take(12)}" else "guest"
+        }
+        val lxSuffix = lxScript.cacheScopeSuffix("wy")
+        return if (lxSuffix.isNotEmpty()) "$base:$lxSuffix" else base
     }
     fun qqAudioCacheScope(): String {
-        activeStoredQqAccount()?.userId?.takeIf { it > 0L }?.let { return "q$it" }
-        val uin = qqUin.trim()
-        if (uin.isNotEmpty() && uin != "0") return "q$uin"
-        val activeCookie = qqCookie.trim()
-        return if (activeCookie.isNotEmpty()) "c${CloudMetadataCache.digest(activeCookie).take(12)}" else "guest"
+        val base = activeStoredQqAccount()?.userId?.takeIf { it > 0L }?.let { "q$it" } ?: run {
+            val uin = qqUin.trim()
+            if (uin.isNotEmpty() && uin != "0") "q$uin" else {
+                val activeCookie = qqCookie.trim()
+                if (activeCookie.isNotEmpty()) "c${CloudMetadataCache.digest(activeCookie).take(12)}" else "guest"
+            }
+        }
+        val lxSuffix = lxScript.cacheScopeSuffix("tx")
+        return if (lxSuffix.isNotEmpty()) "$base:$lxSuffix" else base
     }
     fun saveAccountSession(user: CloudAccount, cookieValue: String) =
         persistAccounts(MultiAccountStateCodec.upsertAndActivate(accountsState, user, cookieValue))

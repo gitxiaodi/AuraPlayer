@@ -1195,6 +1195,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }.build().toString()
             } else mediaUri
         }
+        btm.m.auraplayer.lx.LxTrackMetaCache.putSong(song)
         return MediaItem.Builder().setMediaId(song.key).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
             .setExtras(android.os.Bundle().apply {
@@ -1708,6 +1709,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
     internal fun canDownloadKugou(song: Song): Boolean {
+        if (btm.m.auraplayer.lx.LxTrackMetaCache.extractKugouHash(song.uri) != null && app.lxScript.isActiveFor("kg")) {
+            return true
+        }
         val pluginId = song.workshopPluginId ?: return false
         val creds = app.workshop.getSourceCredentials(pluginId)
         return creds.baseUrl.isNotBlank() && app.workshop.getKugouSession(pluginId, creds.baseUrl) != null
@@ -1731,15 +1735,34 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun musicDownloadSource(song: Song, quality: StreamQuality): DownloadSource {
-        if (song.netease) return app.api.downloadSource(song.id, quality)
-        if (song.isQq) return app.qq.downloadSource(song.qqMid(), quality)
-        val pluginId = song.workshopPluginId ?: error("DOWNLOAD_UNAVAILABLE")
-        val creds = app.workshop.getSourceCredentials(pluginId)
-        val session = app.workshop.getKugouSession(pluginId, creds.baseUrl) ?: error("KUGOU_LOGIN_REQUIRED")
-        val api = app.workshop.kugouAccountApi(creds)
-        val source = api.download(session, song, quality)
-        check(app.workshop.getKugouSession(pluginId, creds.baseUrl) == session)
-        return source
+        val lxPlatform = when {
+            song.netease -> "wy"
+            song.isQq -> "tx"
+            btm.m.auraplayer.lx.LxTrackMetaCache.extractKugouHash(song.uri) != null -> "kg"
+            else -> ""
+        }
+        val lxActive = lxPlatform.isNotEmpty() && app.lxScript.isActiveFor(lxPlatform)
+        val lxPrefer = app.lxScript.current.mode == btm.m.auraplayer.lx.LxResolveMode.PREFER_LX
+        if (lxActive && lxPrefer) {
+            app.lxScript.resolveForDownload(song, quality)?.let { return it }
+        }
+        val officialResult = runCatching {
+            if (song.netease) return@runCatching app.api.downloadSource(song.id, quality)
+            if (song.isQq) return@runCatching app.qq.downloadSource(song.qqMid(), quality)
+            val pluginId = song.workshopPluginId ?: error("DOWNLOAD_UNAVAILABLE")
+            val creds = app.workshop.getSourceCredentials(pluginId)
+            val session = app.workshop.getKugouSession(pluginId, creds.baseUrl) ?: error("KUGOU_LOGIN_REQUIRED")
+            val api = app.workshop.kugouAccountApi(creds)
+            val source = api.download(session, song, quality)
+            check(app.workshop.getKugouSession(pluginId, creds.baseUrl) == session)
+            source
+        }
+        if (officialResult.isSuccess) return officialResult.getOrThrow()
+        officialResult.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        if (lxActive && !lxPrefer) {
+            app.lxScript.resolveForDownload(song, quality)?.let { return it }
+        }
+        throw officialResult.exceptionOrNull() ?: error("DOWNLOAD_UNAVAILABLE")
     }
 
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {

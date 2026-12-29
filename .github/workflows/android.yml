@@ -39,6 +39,9 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Run LX Engine Unit Tests
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest --tests "btm.m.auraplayer.lx.*"
+
       - name: Build Debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 

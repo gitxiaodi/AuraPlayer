@@ -121,6 +121,7 @@ internal fun AuraWorkshopPage(
     val app = context.applicationContext as AuraApplication
     val store = app.workshop
     val state by store.state.collectAsState()
+    val lxState by app.lxScript.state.collectAsState()
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val layout = LocalAuraLayout.current
@@ -134,6 +135,7 @@ internal fun AuraWorkshopPage(
     var showRepoSheet by remember { mutableStateOf(false) }
     var sourceExplorerPlugin by remember { mutableStateOf<InstalledWorkshopPlugin?>(null) }
     var pendingUninstall by remember { mutableStateOf<InstalledWorkshopPlugin?>(null) }
+    var showLxSheet by remember { mutableStateOf(false) }
 
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -302,6 +304,24 @@ internal fun AuraWorkshopPage(
         }
 
         if (tab == 0) {
+            val showLxCard = (filter == WorkshopFilter.ALL ||
+                filter == WorkshopFilter.SOURCE ||
+                (filter == WorkshopFilter.ACTIVE_OR_AVAILABLE && lxState.enabled)) &&
+                (normalizedQuery.isEmpty() ||
+                    "lx".contains(normalizedQuery) ||
+                    "自定义脚本音源".contains(normalizedQuery) ||
+                    "落雪".contains(normalizedQuery) ||
+                    "洛雪".contains(normalizedQuery) ||
+                    (lxState.activeScript?.name?.lowercase(Locale.ROOT)?.contains(normalizedQuery) == true))
+            if (showLxCard) {
+                item(key = "workshop_lx_script_card") {
+                    LxWorkshopEntryCard(
+                        state = lxState,
+                        onToggle = { app.lxScript.setEnabled(it) },
+                        onOpenManager = { showLxSheet = true },
+                    )
+                }
+            }
             // LOCAL TAB: Minimalist Grouped Checklist
             if (filteredLocal.isEmpty()) {
                 item(key = "workshop_local_empty") {
@@ -513,6 +533,18 @@ internal fun AuraWorkshopPage(
             color = scheme.onSurfaceVariantSummary,
         )
     }
+    }
+
+    // Generic LX Custom Script Manager Sheet
+    AuraMochiSheet(
+        show = showLxSheet,
+        onDismissRequest = { showLxSheet = false },
+        initiallyExpanded = true,
+    ) {
+        LxScriptManagerSheetContent(
+            store = app.lxScript,
+            onClose = { showLxSheet = false },
+        )
     }
 
     // Local Plugin Detail & Settings Mochi Sheet
