@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
     var floatingLyricsSettingsRequest by mutableIntStateOf(0); private set
     internal var launcherShortcutRequest by mutableStateOf<LauncherShortcut?>(null)
         private set
+    private var lastStoppedAtMs: Long = 0L
     private val model by viewModels<AuraViewModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,6 +65,18 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         applyPreferredHighRefreshRate()
         model.app.launcherShortcuts.refresh()
+        val stoppedAt = lastStoppedAtMs
+        if (stoppedAt > 0L) {
+            lastStoppedAtMs = 0L
+            if (android.os.SystemClock.elapsedRealtime() - stoppedAt >= 2_000L) {
+                btm.m.auraplayer.data.CloudHttpClient.evictIdleConnections()
+                model.onForegroundResume(stoppedAt)
+            }
+        }
+    }
+    override fun onStop() {
+        super.onStop()
+        lastStoppedAtMs = android.os.SystemClock.elapsedRealtime()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("mediaPlayerRequest", mediaPlayerRequest)

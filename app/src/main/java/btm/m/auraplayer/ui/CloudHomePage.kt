@@ -340,20 +340,41 @@ private fun CloudSinglesSection(
     accentOverride: Color? = null,
     showTitle: Boolean = true,
 ) {
-    val tracks = state.tracks
-    val loading = state.loading
+    CloudSinglesSection(
+        model = model,
+        tracks = state.tracks,
+        loading = state.loading,
+        scrollState = state.scrollState,
+        onRefresh = { if (!state.loading) state.refresh++ },
+        horizontalPadding = horizontalPadding,
+        accentOverride = accentOverride,
+        showTitle = showTitle,
+    )
+}
+
+@Composable
+private fun CloudSinglesSection(
+    model: AuraViewModel,
+    tracks: List<Song>,
+    loading: Boolean,
+    scrollState: androidx.compose.foundation.lazy.LazyListState,
+    onRefresh: () -> Unit,
+    horizontalPadding: Dp = 0.dp,
+    accentOverride: Color? = null,
+    showTitle: Boolean = true,
+) {
     val refreshTint = accentOverride ?: MiuixTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showTitle) {
             Row(Modifier.padding(horizontal = horizontalPadding), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { HomeSectionHeader(tr("recommended_singles", "为你推荐的单曲")) }
-                IconButton(onClick = { if (!loading) state.refresh++ }, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onRefresh, modifier = Modifier.size(44.dp)) {
                     Image(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新"), Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(refreshTint.copy(alpha = if (loading) .45f else 1f)))
                 }
             }
         }
-        if (tracks.isNotEmpty()) PopularSongStrip(tracks, model, margin = horizontalPadding, accent = refreshTint, subtitle = { it.artist }, scrollState = state.scrollState) { model.play(tracks, it) }
+        if (tracks.isNotEmpty()) PopularSongStrip(tracks, model, margin = horizontalPadding, accent = refreshTint, subtitle = { it.artist }, scrollState = scrollState) { model.play(tracks, it) }
         else Text(if (loading) tr("loading", "加载中…") else tr("no_songs", "暂无歌曲"), Modifier.padding(horizontal = horizontalPadding), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
     }
 }
@@ -390,9 +411,10 @@ internal fun QqHomePage(
         if ("charts" in visibleSections) model.refreshQqCharts()
         if ("discover_albums" in visibleSections) model.refreshQqDiscoverAlbums()
     }
-    val singles = if ("singles" in visibleSections) key(model.app.qqEndpoint, user?.userId, recommended) {
-        rememberCloudSingles(shuffleOnRefresh = false, load = model::loadQqRecommendedSingles)
-    } else null
+    val qqSinglesScrollState = remember { androidx.compose.foundation.lazy.LazyListState() }
+    LaunchedEffect(model.app.qqEndpoint, user?.userId, recommended, visibleSections) {
+        if ("singles" in visibleSections) model.refreshQqSingles()
+    }
     val immersivePull = rememberImmersiveHomePullState(enabled = immersiveBanner)
     LazyColumn(
         modifier = pageContentModifier(),
@@ -435,10 +457,16 @@ internal fun QqHomePage(
                         SpotlightCardRow(spotlightCards, rowContentPadding, activeBannerTheme, isBlurBg)
                     }
                 }
-                "singles" -> if (singles != null) item("qq_singles") {
+                "singles" -> item("qq_singles") {
                     CloudSinglesSection(
                         model = model,
-                        state = singles,
+                        tracks = model.qqSinglesSongs,
+                        loading = model.qqSinglesLoading,
+                        scrollState = qqSinglesScrollState,
+                        onRefresh = {
+                            model.refreshQqSingles(force = true)
+                            qqSinglesScrollState.requestScrollToItem(0)
+                        },
                         horizontalPadding = itemHorizontalPadding,
                         accentOverride = activeBannerTheme?.takeIf { it.isCustom }?.accent,
                         showTitle = showTitle,

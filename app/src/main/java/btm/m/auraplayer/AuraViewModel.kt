@@ -390,29 +390,118 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     internal var qqCollectedPlaylist by mutableStateOf<QqCollectedPlaylist?>(null); private set
     internal var qqSpotlightLoading by mutableStateOf(false); private set
     private var qqSpotlightLoaded = false
+    private var qqSpotlightRequested = false
     private var qqSpotlightJob: Job? = null
+    private var qqSpotlightToken = 0L
+    private var qqSpotlightStartedAtMs = 0L
     private var qqHomePlayJob: Job? = null
+    internal var qqSinglesSongs by mutableStateOf<List<Song>>(emptyList()); private set
+    internal var qqSinglesLoading by mutableStateOf(false); private set
+    private var qqSinglesJob: Job? = null
+    private var qqSinglesToken = 0L
+    private var qqSinglesStartedAtMs = 0L
+    private var qqSinglesLoadedKey: String? = null
+    private var qqSinglesRefreshCount = 0
 
     internal fun refreshQqSpotlight(force: Boolean = false) {
-        if (!cloudEnabled || qqSpotlightLoading || (!force && qqSpotlightLoaded)) return
+        if (!cloudEnabled) return
+        if (!force && (qqSpotlightLoading || qqSpotlightLoaded)) return
         val api = qqApiSnapshot()
         val hasSession = app.qqCookie.isNotBlank() || api.usingCustomEndpoint && qqAccount != null
+        qqSpotlightRequested = true
+        qqSpotlightJob?.cancel()
+        val token = ++qqSpotlightToken
         qqSpotlightLoading = true
+        qqSpotlightStartedAtMs = android.os.SystemClock.elapsedRealtime()
         qqSpotlightJob = viewModelScope.launch {
             try {
-                val daily = async {
-                    if (hasSession) cloudSection { api.dailySongs() } else emptyList()
+                kotlinx.coroutines.supervisorScope {
+                    val dailyJob = launch {
+                        val result = if (hasSession) cloudSection { api.dailySongs() } else emptyList()
+                        if (result != null && qqSpotlightToken == token) qqDailySongs = result
+                    }
+                    val collectedJob = launch {
+                        cloudSection { api.mostCollectedPlaylist() }?.let {
+                            if (qqSpotlightToken == token) qqCollectedPlaylist = it
+                        }
+                    }
+                    val newJob = launch {
+                        cloudSection { api.newSongs() }?.let {
+                            if (qqSpotlightToken == token) qqNewSongs = it
+                        }
+                    }
+                    dailyJob.join()
+                    collectedJob.join()
+                    newJob.join()
                 }
-                val collected = async { cloudSection { api.mostCollectedPlaylist() } }
-                val new = async { cloudSection { api.newSongs() } }
-                daily.await()?.let { qqDailySongs = it }
-                qqCollectedPlaylist = collected.await() ?: qqCollectedPlaylist
-                new.await()?.let { qqNewSongs = it }
-                qqSpotlightLoaded = qqNewSongs.isNotEmpty() && qqCollectedPlaylist != null &&
-                    (!hasSession || qqDailySongs.isNotEmpty())
+                if (qqSpotlightToken == token) {
+                    qqSpotlightLoaded = qqNewSongs.isNotEmpty() && qqCollectedPlaylist != null &&
+                        (!hasSession || qqDailySongs.isNotEmpty())
+                }
             } finally {
-                if (isActive) qqSpotlightLoading = false
+                if (qqSpotlightToken == token) {
+                    qqSpotlightLoading = false
+                    qqSpotlightStartedAtMs = 0L
+                }
             }
+        }
+    }
+
+    private fun qqSinglesCacheKey(): String =
+        "${app.qqEndpoint}|${qqAccount?.userId ?: 0L}|${qqRecommended.take(3).joinToString(",") { it.id.toString() }}"
+
+    internal fun refreshQqSingles(force: Boolean = false) {
+        if (!cloudEnabled) return
+        val key = qqSinglesCacheKey()
+        if (!force) {
+            if (qqSinglesSongs.isNotEmpty() && qqSinglesLoadedKey == key) return
+            if (qqSinglesLoading && qqSinglesLoadedKey == key) return
+        }
+        qqSinglesJob?.cancel()
+        val token = ++qqSinglesToken
+        val nextRefresh = if (force) qqSinglesRefreshCount + 1 else 0
+        val previous = qqSinglesSongs.mapTo(hashSetOf()) { it.key }
+        qqSinglesLoadedKey = key
+        qqSinglesLoading = true
+        qqSinglesStartedAtMs = android.os.SystemClock.elapsedRealtime()
+        qqSinglesJob = viewModelScope.launch {
+            try {
+                val candidates = loadQqRecommendedSingles(nextRefresh, previous).distinctBy { it.key }
+                if (candidates.isNotEmpty() && qqSinglesToken == token) {
+                    qqSinglesSongs = (if (nextRefresh == 0) candidates else candidates.sortedBy { it.key in previous })
+                        .take(25)
+                    qqSinglesRefreshCount = nextRefresh
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                if (qqSinglesToken == token) {
+                    qqSinglesLoading = false
+                    qqSinglesStartedAtMs = 0L
+                }
+            }
+        }
+    }
+
+    internal fun onForegroundResume(backgroundedAtMs: Long) {
+        if (!cloudEnabled) return
+        val spotlightStuck = qqSpotlightLoading && qqSpotlightStartedAtMs in 1L..backgroundedAtMs
+        if (spotlightStuck) {
+            refreshQqSpotlight(force = true)
+        } else if (qqSpotlightRequested && !qqSpotlightLoaded && !qqSpotlightLoading &&
+            (qqDailySongs.isEmpty() || qqCollectedPlaylist == null || qqNewSongs.isEmpty())
+        ) {
+            refreshQqSpotlight(force = false)
+        }
+        val singlesStuck = qqSinglesLoading && qqSinglesStartedAtMs in 1L..backgroundedAtMs
+        if (singlesStuck) {
+            refreshQqSingles(force = true)
+        } else if (qqSinglesLoadedKey != null && qqSinglesSongs.isEmpty() && !qqSinglesLoading) {
+            refreshQqSingles(force = true)
+        }
+        if (qqFailed) {
+            refreshQq()
         }
     }
 
@@ -472,12 +561,22 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         qqChartsJob?.cancel()
         qqDiscoverAlbumsJob?.cancel()
         qqSpotlightJob?.cancel()
+        qqSinglesJob?.cancel()
         qqHomePlayJob?.cancel()
         qqDailySongs = emptyList()
         qqNewSongs = emptyList()
         qqCollectedPlaylist = null
         qqSpotlightLoading = false
         qqSpotlightLoaded = false
+        qqSpotlightRequested = false
+        qqSpotlightToken++
+        qqSpotlightStartedAtMs = 0L
+        qqSinglesSongs = emptyList()
+        qqSinglesLoading = false
+        qqSinglesToken++
+        qqSinglesStartedAtMs = 0L
+        qqSinglesLoadedKey = null
+        qqSinglesRefreshCount = 0
         qqCharts = emptyList(); qqChartsLoading = false; qqChartsFailed = false
         qqDiscoverAlbums = emptyList(); qqDiscoverAlbumsLoading = false; qqDiscoverAlbumsFailed = false
         qqVipInfo = CloudVipInfo(); qqSubscribedAlbums = emptyList(); qqPurchasedAlbums = emptyList(); qqPurchasedSongs = emptyList()
@@ -577,7 +676,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun qqApiSnapshot(): QqMusicApi {
         val endpoint = app.qqEndpoint; val uin = app.qqUin; val cookie = app.qqCookie
-        return QqMusicApi({ endpoint }, { uin }, { cookie })
+        return QqMusicApi({ endpoint }, { uin }, { cookie }, metadataCache = app.cloudMetadataCache)
     }
 
     private fun validateQqAccount() {

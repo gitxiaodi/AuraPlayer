@@ -56,6 +56,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var listeningProfileStore: ListeningProfileStore; private set
     internal lateinit var listenBrainz: ListenBrainzSettings; private set
     lateinit var session: SecureSession; private set
+    internal lateinit var cloudMetadataCache: CloudMetadataCache; private set
     lateinit var api: NeteaseApi; private set
     lateinit var qq: QqMusicApi; private set
     @Volatile var qqEndpoint: String = ""; private set
@@ -97,6 +98,8 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         cookie = accountsState.activeCookie
         endpoint = getSharedPreferences("aura.cloud", MODE_PRIVATE).getString("endpoint", "").orEmpty()
         val sharedMetadataCache = CloudMetadataCache(cacheDir.resolve("cloud-metadata"))
+        cloudMetadataCache = sharedMetadataCache
+        CloudHttpClient.registerNetworkRecovery(this)
         api = NeteaseApi({ endpoint }, { cookie }, metadataCache = sharedMetadataCache, deviceName = ::resolveScrobbleDeviceName)
         getSharedPreferences("aura.cloud", MODE_PRIVATE).let {
             qqEndpoint = it.getString("qqEndpoint", "").orEmpty(); qqUin = it.getString("qqUin", "").orEmpty()

@@ -34,13 +34,18 @@ object NetworkTrafficPolicy {
 
 object CloudHttpClient {
     private val pool = ConnectionPool(8, 5, TimeUnit.MINUTES)
+    @Volatile
+    private var networkCallbackRegistered = false
 
     /** Shared client for NetEase / QQ JSON endpoints (preserves followRedirects = false). */
     val api: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionPool(pool)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(false)
             .build()
     }
@@ -51,9 +56,34 @@ object CloudHttpClient {
             .connectionPool(pool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .addNetworkInterceptor(WorkshopClient.scopedAuth)
             .build()
+    }
+
+    /** Drops idle keep-alive sockets after background freeze or network handoff without interrupting active streams. */
+    fun evictIdleConnections() {
+        runCatching { pool.evictAll() }
+    }
+
+    /** Registers a passive system callback to evict stale pooled sockets when the active network changes. */
+    fun registerNetworkRecovery(context: Context) {
+        if (networkCallbackRegistered) return
+        networkCallbackRegistered = true
+        runCatching {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+            var seenInitialNetwork = false
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (seenInitialNetwork) evictIdleConnections() else seenInitialNetwork = true
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    evictIdleConnections()
+                }
+            })
+        }
     }
 }
 
