@@ -121,6 +121,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         workshop = WorkshopStore(this)
         workshop.reapplyRuntimeOverlays()
         lxScript = btm.m.auraplayer.lx.LxScriptStore(this)
+        lxScript.scheduleStartupAutoUpdate()
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         lyricLibrary = btm.m.auraplayer.lyrics.LyricLibraryStore(this)
         lyricFonts = btm.m.auraplayer.lyrics.LyricFontStore(this)

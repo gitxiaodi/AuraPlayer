@@ -41,6 +41,7 @@ data class LxStoredScript(
 
 data class LxScriptState(
     val enabled: Boolean = false,
+    val autoUpdate: Boolean = true,
     val mode: LxResolveMode = LxResolveMode.PREFER_LX,
     val activeScriptId: String? = null,
     val scripts: List<LxStoredScript> = emptyList(),
@@ -50,6 +51,36 @@ data class LxScriptState(
 ) {
     val activeScript: LxStoredScript?
         get() = scripts.firstOrNull { it.id == activeScriptId }
+}
+
+internal object LxScriptAutoUpdatePolicy {
+    const val COOLDOWN_MS = 12L * 60 * 60 * 1000
+    const val ALERT_COOLDOWN_MS = 10L * 60 * 1000
+
+    fun shouldCheck(
+        enabled: Boolean,
+        autoUpdate: Boolean,
+        sourceUrl: String,
+        nowMs: Long,
+        lastCheckMs: Long,
+        force: Boolean = false,
+    ): Boolean {
+        if (!enabled || !autoUpdate) return false
+        val trimmed = sourceUrl.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        if (force) return true
+        return lastCheckMs <= 0L || (nowMs - lastCheckMs) >= COOLDOWN_MS
+    }
+
+    fun isContentChanged(previousRaw: String?, nextRaw: String): Boolean {
+        if (previousRaw == null) return true
+        fun normalize(text: String): String = text.removePrefix("\uFEFF").replace("\r\n", "\n")
+        return normalize(previousRaw) != normalize(nextRaw)
+    }
 }
 
 data class LxTrackMeta(

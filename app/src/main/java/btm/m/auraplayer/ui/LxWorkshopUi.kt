@@ -286,6 +286,17 @@ internal fun LxScriptManagerSheetContent(
                 },
             )
             MochiSheetListRow(
+                title = tr("lx_auto_update_script", "自动更新网址音源"),
+                subtitle = tr("lx_auto_update_script_sub", "启动时每 12 小时或收到脚本更新通知时静默拉取新版，校验失败自动保留旧版"),
+                onClick = { store.setAutoUpdate(!state.autoUpdate) },
+                trailing = {
+                    MochiSwitch(
+                        checked = state.autoUpdate,
+                        onCheckedChange = { store.setAutoUpdate(it) },
+                    )
+                },
+            )
+            MochiSheetListRow(
                 title = tr("lx_mode_prefer", "优先走脚本（默认）"),
                 subtitle = tr("lx_mode_prefer_sub", "播放与下载支持平台的歌曲时优先用脚本解析，失败自动回退官方源"),
                 checked = state.mode == LxResolveMode.PREFER_LX,

@@ -271,4 +271,68 @@ class LxScriptRuntimeTest {
             }
         }
     }
+
+    @Test
+    fun runtimeNotifiesUpdateAlertCallbackAndAutoUpdatePolicyWorks() = runBlocking {
+        val alerts = mutableListOf<String>()
+        val script = """
+            globalThis.lx.send(globalThis.lx.EVENT_NAMES.updateAlert, {
+              log: 'New source version 2.0 available',
+              updateUrl: 'https://example.test/source.js'
+            });
+            globalThis.lx.send(globalThis.lx.EVENT_NAMES.inited, {
+              status: true,
+              sources: { wy: { name: 'WY', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } }
+            });
+        """.trimIndent()
+
+        LxScriptRuntime(onUpdateAlert = { alerts.add(it) }).use { runtime ->
+            val result = runtime.initialize(script)
+            assertTrue(result.initOk)
+        }
+
+        assertEquals(listOf("New source version 2.0 available"), alerts)
+
+        val now = 1_700_000_000_000L
+        assertTrue(
+            LxScriptAutoUpdatePolicy.shouldCheck(
+                enabled = true,
+                autoUpdate = true,
+                sourceUrl = "https://example.test/lx.js",
+                nowMs = now,
+                lastCheckMs = 0L,
+            ),
+        )
+        assertFalse(
+            LxScriptAutoUpdatePolicy.shouldCheck(
+                enabled = true,
+                autoUpdate = true,
+                sourceUrl = "https://example.test/lx.js",
+                nowMs = now,
+                lastCheckMs = now - 60_000L,
+            ),
+        )
+        assertTrue(
+            LxScriptAutoUpdatePolicy.shouldCheck(
+                enabled = true,
+                autoUpdate = true,
+                sourceUrl = "https://example.test/lx.js",
+                nowMs = now,
+                lastCheckMs = now - 60_000L,
+                force = true,
+            ),
+        )
+        assertFalse(
+            LxScriptAutoUpdatePolicy.shouldCheck(
+                enabled = true,
+                autoUpdate = true,
+                sourceUrl = "",
+                nowMs = now,
+                lastCheckMs = 0L,
+                force = true,
+            ),
+        )
+        assertFalse(LxScriptAutoUpdatePolicy.isContentChanged("\uFEFFline1\r\nline2", "line1\nline2"))
+        assertTrue(LxScriptAutoUpdatePolicy.isContentChanged("line1\nline2", "line1\nline3"))
+    }
 }

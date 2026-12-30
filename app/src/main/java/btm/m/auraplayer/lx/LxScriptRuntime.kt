@@ -115,6 +115,7 @@ class LxScriptRuntime(
     private val onLog: (level: String, message: String) -> Unit = { _, _ -> },
     private val initTimeoutMs: Long = 15_000L,
     private val requestTimeoutMs: Long = 15_000L,
+    private val onUpdateAlert: ((String) -> Unit)? = null,
 ) : Closeable {
 
     companion object {
@@ -479,6 +480,7 @@ class LxScriptRuntime(
                     if (logText.isNotBlank()) {
                         onLog("info", "updateAlert: $logText")
                     }
+                    onUpdateAlert?.invoke(logText.ifBlank { payload })
                 }
             }
 

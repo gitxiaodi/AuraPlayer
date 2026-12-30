@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,12 +42,16 @@ class LxScriptStore(context: Context) {
     private val scriptsDir = File(appContext.filesDir, SCRIPTS_DIR_NAME).apply { mkdirs() }
     private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val runtimeMutex = Mutex()
+    private val autoUpdateMutex = Mutex()
+    private val lastUpdateAlertMsByScript = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -92,6 +98,132 @@ class LxScriptStore(context: Context) {
         clearUrlCache()
         if (!enabled) {
             releaseRuntimeAsync()
+        }
+    }
+
+    fun setAutoUpdate(autoUpdate: Boolean) {
+        _state.update { it.copy(autoUpdate = autoUpdate) }
+        prefs.edit().putBoolean(KEY_AUTO_UPDATE, autoUpdate).apply()
+    }
+
+    fun scheduleStartupAutoUpdate() {
+        storeScope.launch {
+            delay(STARTUP_AUTO_UPDATE_DELAY_MS)
+            runCatching { autoUpdateActiveIfNeeded(force = false) }
+        }
+    }
+
+    suspend fun autoUpdateActiveIfNeeded(force: Boolean = false): Boolean {
+        if (!autoUpdateMutex.tryLock()) return false
+        try {
+            val snapshot = current
+            val active = snapshot.activeScript ?: return false
+            val now = System.currentTimeMillis()
+            val lastCheckMs = prefs.getLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, 0L)
+            if (!LxScriptAutoUpdatePolicy.shouldCheck(
+                    enabled = snapshot.enabled,
+                    autoUpdate = snapshot.autoUpdate,
+                    sourceUrl = active.sourceUrl,
+                    nowMs = now,
+                    lastCheckMs = lastCheckMs,
+                    force = force,
+                )
+            ) {
+                return false
+            }
+            prefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, now).apply()
+
+            val rawScript = try {
+                withContext(Dispatchers.IO) { downloadScriptText(active.sourceUrl) }.removePrefix("\uFEFF")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                appendLog("warn", "Auto-update download skipped: ${t.message ?: t.javaClass.simpleName}")
+                return false
+            }
+            if (rawScript.isBlank() || rawScript.toByteArray(Charsets.UTF_8).size > MAX_SCRIPT_BYTES) {
+                appendLog("warn", "Auto-update skipped: downloaded script is empty or too large")
+                return false
+            }
+
+            val existingRaw = withContext(Dispatchers.IO) { readScriptFile(active.id) }
+            if (!LxScriptAutoUpdatePolicy.isContentChanged(existingRaw, rawScript)) {
+                appendLog("info", "Auto-update: '${active.name}' is already up to date")
+                return false
+            }
+
+            val initOutcome = try {
+                initializeRuntimeForScript(active.id, rawScript, listenForUpdateAlerts = false)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                appendLog("warn", "Auto-update init skipped: ${t.message ?: t.javaClass.simpleName}")
+                return false
+            }
+            if (!initOutcome.result.initOk || initOutcome.result.sources.isEmpty()) {
+                initOutcome.runtime.close()
+                appendLog("warn", "Auto-update kept previous version: ${initOutcome.result.initError.ifBlank { "no sources" }}")
+                return false
+            }
+
+            val latestSnapshot = current
+            val latestActive = latestSnapshot.scripts.firstOrNull { it.id == active.id }
+            if (latestActive == null || latestSnapshot.activeScriptId != active.id) {
+                initOutcome.runtime.close()
+                return false
+            }
+
+            val updated = latestActive.copy(
+                name = initOutcome.result.meta.name.ifBlank { latestActive.name },
+                description = initOutcome.result.meta.description,
+                version = initOutcome.result.meta.version,
+                author = initOutcome.result.meta.author,
+                homepage = initOutcome.result.meta.homepage,
+                importedAt = now,
+                supportedSources = initOutcome.result.sources,
+                initOk = true,
+                initError = "",
+            )
+
+            withContext(Dispatchers.IO) {
+                writeScriptFile(active.id, rawScript)
+            }
+
+            runtimeMutex.withLock {
+                if (current.activeScriptId == active.id) {
+                    activeRuntime?.close()
+                    activeRuntime = initOutcome.runtime
+                    activeRuntimeScriptId = updated.id
+                } else {
+                    initOutcome.runtime.close()
+                    return false
+                }
+            }
+
+            clearUrlCache()
+            val updatedList = current.scripts.map { if (it.id == updated.id) updated else it }
+            persistScripts(updatedList, current.activeScriptId)
+            _state.update { it.copy(scripts = updatedList) }
+            val oldVer = latestActive.version.ifBlank { "?" }
+            val newVer = updated.version.ifBlank { "?" }
+            appendLog("info", "Auto-update: updated '${updated.name}' ($oldVer -> $newVer)")
+            return true
+        } finally {
+            autoUpdateMutex.unlock()
+        }
+    }
+
+    private fun triggerUpdateAlertAutoUpdate(scriptId: String) {
+        val snapshot = current
+        if (!snapshot.enabled || !snapshot.autoUpdate || snapshot.activeScriptId != scriptId) return
+        val active = snapshot.activeScript ?: return
+        if (active.sourceUrl.isBlank()) return
+        val now = System.currentTimeMillis()
+        val prev = lastUpdateAlertMsByScript[scriptId] ?: 0L
+        if (now - prev < LxScriptAutoUpdatePolicy.ALERT_COOLDOWN_MS) return
+        lastUpdateAlertMsByScript[scriptId] = now
+        storeScope.launch {
+            runCatching { autoUpdateActiveIfNeeded(force = true) }
         }
     }
 
@@ -575,6 +707,7 @@ class LxScriptStore(context: Context) {
         val runtime = LxScriptRuntime(
             httpClient = httpClient,
             onLog = { level, msg -> appendLog(level, msg) },
+            onUpdateAlert = { triggerUpdateAlertAutoUpdate(script.id) },
         )
         val initResult = runtime.initialize(rawScript)
         if (!initResult.initOk) {
@@ -603,10 +736,19 @@ class LxScriptStore(context: Context) {
         runtime
     }
 
-    private suspend fun initializeRuntimeForScript(scriptId: String, rawScript: String): InitOutcome {
+    private suspend fun initializeRuntimeForScript(
+        scriptId: String,
+        rawScript: String,
+        listenForUpdateAlerts: Boolean = true,
+    ): InitOutcome {
         val runtime = LxScriptRuntime(
             httpClient = httpClient,
             onLog = { level, msg -> appendLog(level, "[$scriptId] $msg") },
+            onUpdateAlert = if (listenForUpdateAlerts) {
+                { triggerUpdateAlertAutoUpdate(scriptId) }
+            } else {
+                null
+            },
         )
         val result = runtime.initialize(rawScript)
         return InitOutcome(runtime, result)
@@ -691,6 +833,7 @@ class LxScriptStore(context: Context) {
 
     private fun loadPersistedState(): LxScriptState {
         val enabled = prefs.getBoolean(KEY_ENABLED, false)
+        val autoUpdate = prefs.getBoolean(KEY_AUTO_UPDATE, true)
         val modeRaw = prefs.getString(KEY_MODE, LxResolveMode.PREFER_LX.name)
         val mode = LxResolveMode.entries.firstOrNull { it.name == modeRaw } ?: LxResolveMode.PREFER_LX
         val activeId = prefs.getString(KEY_ACTIVE_SCRIPT_ID, null)?.takeIf { it.isNotBlank() }
@@ -700,6 +843,7 @@ class LxScriptStore(context: Context) {
             ?: scripts.firstOrNull()?.id
         return LxScriptState(
             enabled = enabled,
+            autoUpdate = autoUpdate,
             mode = mode,
             activeScriptId = resolvedActiveId,
             scripts = scripts,
@@ -800,9 +944,12 @@ class LxScriptStore(context: Context) {
         private const val PREFS_NAME = "aura.lx.scripts"
         private const val SCRIPTS_DIR_NAME = "lx_scripts"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_AUTO_UPDATE = "auto_update"
+        private const val KEY_LAST_AUTO_UPDATE_CHECK_MS = "last_auto_update_check_ms"
         private const val KEY_MODE = "mode"
         private const val KEY_ACTIVE_SCRIPT_ID = "active_script_id"
         private const val KEY_SCRIPTS_JSON = "scripts_json"
+        private const val STARTUP_AUTO_UPDATE_DELAY_MS = 4_000L
         private const val RESOLVED_URL_TTL_MS = 5L * 60 * 1000
         private const val MAX_URL_CACHE_ENTRIES = 256
         private const val MAX_LOG_ENTRIES = 80
