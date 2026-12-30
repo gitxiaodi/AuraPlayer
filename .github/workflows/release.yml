@@ -9,7 +9,7 @@ name: Aura Player - Android Release
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
@@ -86,3 +86,39 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release and update.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          test -f "$APK_FILE"
+          APK_NAME=$(basename "$APK_FILE")
+          APK_SIZE=$(stat -c%s "$APK_FILE")
+          VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' | tr ' ' '-')
+          VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          TAG="v${VERSION_NAME}-r${GITHUB_RUN_NUMBER}"
+          NOTE_FILE="RELEASE_NOTES_${VERSION_NAME}.md"
+          if [ ! -f "$NOTE_FILE" ]; then
+            NOTE_FILE="README.md"
+          fi
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$GITHUB_REPOSITORY" "$NOTE_FILE" "$TAG" "$APK_NAME" "$APK_SIZE" <<'PY'
+          import json, sys
+          version_code, version_name, repo, note_file, tag, apk_name, apk_size = sys.argv[1:8]
+          payload = {
+              "VersionCode": int(version_code),
+              "VersionName": version_name,
+              "ReleaseNoteURL": f"https://raw.githubusercontent.com/{repo}/main/{note_file}",
+              "APKURL": f"https://github.com/{repo}/releases/download/{tag}/{apk_name}",
+              "APKSize": int(apk_size),
+          }
+          with open("update.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, ensure_ascii=False, indent=2)
+          print(json.dumps(payload, ensure_ascii=False, indent=2))
+          PY
+          gh release create "$TAG" "$APK_FILE" update.json \
+            --title "Aura Player v${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})" \
+            --notes-file "$NOTE_FILE" \
+            --latest

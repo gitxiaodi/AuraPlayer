@@ -35,11 +35,11 @@ internal data class UpdateInfo(
 internal object AppUpdateManager {
     private const val PREFS_NAME = "software_update"
     private const val KEY_UPDATE_CHANNEL = "update_channel"
-    private const val PRIMARY_UPDATE_URL = "https://coldp.github.io/auraplayer-updateinfo/update.json"
-    private const val RAW_UPDATE_URL = "https://raw.githubusercontent.com/ColdP/auraplayer-updateinfo/main/update.json"
-    private const val CLOUD_DISK_UPDATE_URL = "https://raw.giteeusercontent.com/btm_m/aura-update-info/raw/master/update-info.json"
-    private const val PAGES_NOTES_PREFIX = "https://coldp.github.io/AuraPlayer/"
-    private const val RAW_NOTES_PREFIX = "https://raw.githubusercontent.com/ColdP/AuraPlayer/main/"
+    private const val PRIMARY_UPDATE_URL = "https://github.com/gitxiaodi/AuraPlayer/releases/latest/download/update.json"
+    private const val RAW_UPDATE_URL = "https://github.com/gitxiaodi/AuraPlayer/releases/latest/download/update.json"
+    private const val CLOUD_DISK_UPDATE_URL = "https://github.com/gitxiaodi/AuraPlayer/releases/latest/download/update.json"
+    private const val PAGES_NOTES_PREFIX = "https://gitxiaodi.github.io/AuraPlayer/"
+    private const val RAW_NOTES_PREFIX = "https://raw.githubusercontent.com/gitxiaodi/AuraPlayer/main/"
 
     @Volatile
     var startupUpdateChecked: Boolean = false
@@ -136,6 +136,7 @@ internal object AppUpdateManager {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 15_000
+            instanceFollowRedirects = true
             requestMethod = "GET"
             if (acceptJson) setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "AuraPlayer/${BuildConfig.VERSION_NAME}")
