@@ -16,6 +16,7 @@ internal class OfficialQqClient(
     private val client: OkHttpClient,
     private val uOrigin: String = "https://u.y.qq.com",
     private val cOrigin: String = "https://c.y.qq.com",
+    private val searchOrigin: String = if (cOrigin == "https://c.y.qq.com") "https://shc.y.qq.com" else cOrigin,
 ) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
@@ -156,13 +157,14 @@ internal class OfficialQqClient(
     }
 
     internal fun catalogSearch(query: String, category: String, type: Int, page: Int, pageSize: Int): JSONObject {
-        val url = "$cOrigin/soso/fcgi-bin/client_search_cp".toHttpUrl().newBuilder()
+        val url = "$searchOrigin/soso/fcgi-bin/client_search_cp".toHttpUrl().newBuilder()
             .addQueryParameter("format", "json")
             .addQueryParameter("w", query)
             .addQueryParameter("p", page.toString())
             .addQueryParameter("n", pageSize.toString())
             .addQueryParameter("t", type.toString())
             .addQueryParameter("cr", "1")
+            .addQueryParameter("new_json", "1")
             .build()
         val response = getJson(url.toString())
         val code = response.optInt("code")
@@ -492,7 +494,7 @@ internal class OfficialQqClient(
                 put("query", query)
                 put("search_type", if (lyrics) 7 else 0)
             })
-        }), authenticated = !lyrics)
+        }), authenticated = !lyrics && QqSession(cookie()).hasCredentials)
         val result = resp.optJSONObject("req_1")
         val code = result?.optInt("code") ?: 0
         if (code != 0) throw CloudApiException(code, "QQ API $code")

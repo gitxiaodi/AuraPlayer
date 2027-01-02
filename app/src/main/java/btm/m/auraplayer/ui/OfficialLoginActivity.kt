@@ -73,6 +73,8 @@ class OfficialLoginActivity : ComponentActivity() {
         const val EXTRA_PROVIDER = "provider"
         private const val LOGIN_URL = "https://music.163.com/login"
         private const val QQ_LOGIN_URL = "https://y.qq.com/n/ryqq/profile"
+        private const val QQ_MOBILE_LOGIN_URL =
+            "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1%26surl%3Dhttps%3A%2F%2Fy.qq.com%2Fn%2Fryqq%2Fprofile&state=state&display=mobile"
         private const val QISHUI_LOGIN_URL = "https://www.douyin.com/"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -363,8 +365,8 @@ class OfficialLoginActivity : ComponentActivity() {
         val view = webView ?: return
         applyViewportMode(view, nextDesktop)
         val rawCurrent = view.url.orEmpty().ifBlank { defaultLoginUrl() }
-        val current = if (isQq && nextDesktop && Uri.parse(rawCurrent).host == "i.y.qq.com") {
-            QQ_LOGIN_URL
+        val current = if (isQq) {
+            if (nextDesktop) QQ_LOGIN_URL else QQ_MOBILE_LOGIN_URL
         } else {
             rawCurrent
         }
@@ -383,7 +385,7 @@ class OfficialLoginActivity : ComponentActivity() {
 
     private fun defaultLoginUrl(): String = when {
         isQishui -> QISHUI_LOGIN_URL
-        isQq -> QQ_LOGIN_URL
+        isQq -> if (desktopMode) QQ_LOGIN_URL else QQ_MOBILE_LOGIN_URL
         else -> LOGIN_URL
     }
 
@@ -513,7 +515,9 @@ class OfficialLoginActivity : ComponentActivity() {
             // Let the OAuth redirect finish writing the music session before returning to the app.
             val page = Uri.parse(currentUrl)
             val host = page.host.orEmpty()
-            val onQqMusicPage = host == "i.y.qq.com" || host == "y.qq.com"
+            val path = page.path.orEmpty()
+            val onQqMusicPage = host == "i.y.qq.com" ||
+                (host == "y.qq.com" && !path.startsWith("/portal/wx_redirect"))
             if (!onQqMusicPage) return
             val cm = CookieManager.getInstance()
             val cookie = QqSession.loginCookie(

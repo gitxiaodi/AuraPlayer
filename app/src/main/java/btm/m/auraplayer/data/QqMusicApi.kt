@@ -291,7 +291,7 @@ class QqMusicApi(
 
     /** [offset] is a zero-based page index; the returned nextOffset is the following page index. */
     suspend fun search(query: String, offset: Int = 0, pageSize: Int = 30): CloudPage<Song> = withContext(Dispatchers.IO) {
-        if (!usingCustomEndpoint) {
+        if (!usingCustomEndpoint && QqSession(cookie()).hasCredentials) {
             val original = cloudSection { official.search(query, offset, pageSize, parseSongs = ::parseSongs) }
             if (original != null && original.items.isNotEmpty()) return@withContext original
         }
@@ -321,7 +321,9 @@ class QqMusicApi(
                     val page = if (usingCustomEndpoint) {
                         searchPage(query, "lyric", 7, offset, 30, ::parseSongs)
                     } else {
-                        official.search(query, offset, 30, lyrics = true, parseSongs = ::parseSongs)
+                        cloudSection { official.search(query, offset, 30, lyrics = true, parseSongs = ::parseSongs) }
+                            ?.takeIf { it.items.isNotEmpty() }
+                            ?: searchPage(query, "lyric", 7, offset, 30, ::parseSongs)
                     }
                     CloudPage(page.items.map { it.toSearchHit(category) }, page.nextOffset, page.hasMore, page.total)
                 }

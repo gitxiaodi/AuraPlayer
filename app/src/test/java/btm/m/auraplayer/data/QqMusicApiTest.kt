@@ -306,4 +306,24 @@ class QqMusicApiTest {
         assertEquals("/song/url?id=004Custom&type=320", server.takeRequest().path)
         assertEquals("exhigh", btm.m.auraplayer.playback.PlaybackStreams.qqRecords["004Custom"]?.level)
     }
+
+    @Test
+    fun guestOfficialSearchOmitsCommAndCatalogSearchRequestsNewJson() {
+        val base = "http://127.0.0.1:${server.port}"
+        val guestOfficial = OfficialQqClient({ "" }, { "" }, OkHttpClient(), base, base)
+
+        reply("""{"code":0,"req_1":{"code":0,"data":{"meta":{"sum":1},"body":{"song":{"list":[{"id":101,"mid":"001Guest","name":"晴天","singer":[{"name":"周杰伦"}],"album":{"mid":"001Alb","name":"叶惠美"},"interval":269}]}}}}}""")
+        val page = guestOfficial.search("晴天", 0, 10, customApi::parseSongs, lyrics = false)
+        assertEquals(101L, page.items.single().id)
+        val searchReq = server.takeRequest()
+        val searchBody = JSONObject(searchReq.body.readUtf8())
+        assertNull(searchReq.getHeader("Cookie"))
+        assertFalse(searchBody.has("comm"))
+
+        reply("""{"code":0,"data":{"song":{"totalnum":1,"list":[{"id":102,"mid":"002Guest","name":"七里香","singer":[{"name":"周杰伦"}],"album":{"mid":"002Alb","name":"七里香"},"interval":299}]}}}""")
+        val catalog = guestOfficial.catalogSearch("七里香", "song", 0, 1, 10)
+        assertEquals(1, catalog.getJSONArray("list").length())
+        val catalogReq = server.takeRequest()
+        assertEquals("1", catalogReq.requestUrl?.queryParameter("new_json"))
+    }
 }
