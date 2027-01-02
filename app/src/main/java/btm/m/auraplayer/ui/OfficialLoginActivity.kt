@@ -1,8 +1,10 @@
 package btm.m.auraplayer.ui
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -133,6 +136,8 @@ class OfficialLoginActivity : ComponentActivity() {
         """
         private val SESSION_COOKIE_KEYS = setOf("MUSIC_U", "__csrf", "MUSIC_A", "NMTID")
         private val QISHUI_SESSION_KEYS = setOf("sessionid", "sessionid_ss", "sid_tt")
+        private val QQ_APP_SCHEMES = setOf("wtloginmqq", "mqq", "mqqapi", "mqqopensdkapi", "mqqopensdk", "mqqwpa", "tim")
+        private val QQ_APP_PACKAGES = setOf("com.tencent.mobileqq", "com.tencent.tim")
 
         fun createIntent(context: Context, clearCookies: Boolean, provider: String = "netease"): Intent =
             Intent(context, OfficialLoginActivity::class.java)
@@ -157,7 +162,7 @@ class OfficialLoginActivity : ComponentActivity() {
         val provider = intent.getStringExtra(EXTRA_PROVIDER).orEmpty()
         isQq = provider == "qq"
         isQishui = provider == "qishui"
-        desktopMode = !isQishui
+        desktopMode = !isQishui && !isQq
         val app = application as AuraApplication
 
         setContent {
@@ -357,7 +362,12 @@ class OfficialLoginActivity : ComponentActivity() {
         desktopMode = nextDesktop
         val view = webView ?: return
         applyViewportMode(view, nextDesktop)
-        val current = view.url.orEmpty().ifBlank { defaultLoginUrl() }
+        val rawCurrent = view.url.orEmpty().ifBlank { defaultLoginUrl() }
+        val current = if (isQq && nextDesktop && Uri.parse(rawCurrent).host == "i.y.qq.com") {
+            QQ_LOGIN_URL
+        } else {
+            rawCurrent
+        }
         if (nextDesktop) {
             view.loadUrl(current, DESKTOP_HEADERS)
         } else {
@@ -403,7 +413,11 @@ class OfficialLoginActivity : ComponentActivity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url
-                    if (url.scheme != "https") return true
+                    val scheme = url.scheme?.lowercase().orEmpty()
+                    if (isQq && tryLaunchQqAuthApp(url, scheme)) {
+                        return true
+                    }
+                    if (scheme != "https") return true
                     val host = url.host.orEmpty()
                     val path = url.path.orEmpty()
                     if (desktopMode && isQq && request.isForMainFrame &&
@@ -497,14 +511,18 @@ class OfficialLoginActivity : ComponentActivity() {
         }
         if (isQq) {
             // Let the OAuth redirect finish writing the music session before returning to the app.
-            val page = android.net.Uri.parse(currentUrl)
-            if (page.host != "y.qq.com" || page.path?.startsWith("/n/ryqq") != true) return
+            val page = Uri.parse(currentUrl)
+            val host = page.host.orEmpty()
+            val onQqMusicPage = host == "i.y.qq.com" || host == "y.qq.com"
+            if (!onQqMusicPage) return
+            val cm = CookieManager.getInstance()
             val cookie = QqSession.loginCookie(
-                listOf("https://y.qq.com", "https://u.y.qq.com", "https://c.y.qq.com").map { origin ->
-                    CookieManager.getInstance().getCookie(origin).orEmpty()
+                listOf("https://y.qq.com", "https://i.y.qq.com", "https://u.y.qq.com", "https://c.y.qq.com").map { origin ->
+                    cm.getCookie(origin).orEmpty()
                 },
             )
             if (QqSession(cookie).hasCredentials) {
+                cm.flush()
                 completeLogin(cookie)
             }
             return
@@ -518,6 +536,40 @@ class OfficialLoginActivity : ComponentActivity() {
             .joinToString("; ")
         if (hasMusicU) {
             completeLogin(cookie)
+        }
+    }
+
+    private fun tryLaunchQqAuthApp(url: Uri, scheme: String): Boolean {
+        val launchIntent = when {
+            scheme in QQ_APP_SCHEMES -> Intent(Intent.ACTION_VIEW, url).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            scheme == "intent" -> runCatching {
+                Intent.parseUri(url.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }.getOrNull()?.takeIf { parsed ->
+                val targetScheme = parsed.scheme?.lowercase().orEmpty()
+                targetScheme in QQ_APP_SCHEMES || parsed.`package` in QQ_APP_PACKAGES
+            } ?: return false
+            else -> return false
+        }
+        return try {
+            startActivity(launchIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(
+                this,
+                tr("qq_app_not_installed", "未检测到手机 QQ，请使用账号密码或切换桌面版登录"),
+                Toast.LENGTH_SHORT,
+            ).show()
+            true
+        } catch (_: SecurityException) {
+            true
         }
     }
 

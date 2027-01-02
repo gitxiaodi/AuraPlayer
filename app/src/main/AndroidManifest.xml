@@ -17,6 +17,24 @@
     <queries>
         <package android:name="com.xiaomi.xmsf" />
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.tim" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="wtloginmqq" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mqqapi" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mqq" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tim" />
+        </intent>
     </queries>
     <application android:name=".AuraApplication" android:allowBackup="false"
         android:label="Aura Player" android:icon="@mipmap/ic_launcher"
